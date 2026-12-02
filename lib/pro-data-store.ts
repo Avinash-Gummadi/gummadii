@@ -1,4 +1,4 @@
-import { getProDataContainer, storageStatus } from '@/lib/azure-blob';
+import { getProDataContainer, storageErrorCode, storageStatus } from '@/lib/azure-blob';
 
 /**
  * WHERE PRO USER DATA LIVES - the only module that decides it.
@@ -44,6 +44,19 @@ function blobName(accountId: string, kind: ProDataKind): string {
     return `accounts/${id}/${kind}.json.gz`;
 }
 
+/**
+ * A missing container is a setup error (AZURE_STORAGE_CONTAINER doesn't match the container's
+ * name, or the container was removed), never "this account has no file yet" or "another device
+ * saved". Turned into a clear error, which the route logs (Vercel logs) and answers with 500.
+ */
+function missingContainerError(error: unknown): Error | null {
+    if (storageErrorCode(error) !== 'ContainerNotFound') return null;
+    return new Error(
+        `Blob container "${process.env.AZURE_STORAGE_CONTAINER}" not found: check AZURE_STORAGE_CONTAINER`,
+        { cause: error },
+    );
+}
+
 /** The stored file and its version (ETag), or null if this account has none. One read. */
 export async function readProData(
     accountId: string,
@@ -60,6 +73,8 @@ export async function readProData(
         }
         return { body: Buffer.concat(chunks), etag: response.etag };
     } catch (error) {
+        const setupError = missingContainerError(error);
+        if (setupError) throw setupError;
         if (storageStatus(error) === 404) return null;
         throw error;
     }
@@ -89,6 +104,8 @@ export async function writeProData(
         if (!response.etag) throw new Error('Upload response without ETag');
         return { ok: true, etag: response.etag };
     } catch (error) {
+        const setupError = missingContainerError(error);
+        if (setupError) throw setupError;
         const status = storageStatus(error);
         // 412: changed since the device's version; 409: exists although the device saw none;
         // 404: gone since the device's version.

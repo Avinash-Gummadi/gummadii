@@ -41,3 +41,15 @@ export function getProDataContainer(): ContainerClient {
 export function storageStatus(error: unknown): number | undefined {
     return error instanceof RestError ? error.statusCode : undefined;
 }
+
+/**
+ * Storage's own error code of a failed call ('BlobNotFound', 'ContainerNotFound', ...), or
+ * undefined. Read from the `x-ms-error-code` header (`details.errorCode`, as the SDK itself does),
+ * else from the error body (`code`).
+ */
+export function storageErrorCode(error: unknown): string | undefined {
+    if (!(error instanceof RestError)) return undefined;
+    const details = error.details as { errorCode?: unknown } | undefined;
+    if (typeof details?.errorCode === 'string') return details.errorCode;
+    return typeof error.code === 'string' ? error.code : undefined;
+}
