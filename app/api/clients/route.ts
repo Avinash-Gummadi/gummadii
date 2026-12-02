@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
-import { getAuthUser } from '@/lib/auth-util';
+import { getAuthUser, withLoginTokenRenewal } from '@/lib/auth-util';
 
 /**
  * GET /api/clients
  * Fetch all clients for the authenticated user.
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
     try {
         const { user } = getAuthUser(req);
         if (!user) {
@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
  * POST /api/clients
  * Upsert a client for the authenticated user.
  */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
     try {
         const { user } = getAuthUser(req);
         if (!user) {
@@ -82,3 +82,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Failed to save client' }, { status: 500 });
     }
 }
+
+// One login-token rule for every API: a token older than 24 hours is renewed on the answer.
+export const GET = withLoginTokenRenewal(handleGET);
+export const POST = withLoginTokenRenewal(handlePOST);

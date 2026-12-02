@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SarvamAIClient } from "sarvamai";
+import { getUserClaims, isProActive, withLoginTokenRenewal } from "@/lib/auth-util";
 
 const client = new SarvamAIClient({
   apiSubscriptionKey: process.env.SARVAM_API_KEY!,
@@ -159,7 +160,10 @@ ${userMessage}`;
 
 
 
-export async function POST(request: NextRequest) {
+// A login token older than 24 hours (TARA calls from Bills) is renewed on the answer.
+export const POST = withLoginTokenRenewal(chat);
+
+async function chat(request: NextRequest) {
   // ── Validate API key is configured ──
   if (!process.env.SARVAM_API_KEY) {
     return NextResponse.json(
@@ -207,6 +211,18 @@ export async function POST(request: NextRequest) {
       { error: "message cannot be empty" },
       { status: 400 }
     );
+  }
+
+  // ── TARA (Bills) is a Pro benefit: checked here, before any Sarvam cost ──
+  // From the login token only (no database call). GITA on gummadii.com stays public.
+  if (source === "bills") {
+    const { claims } = getUserClaims(request);
+    if (!claims) {
+      return NextResponse.json({ error: "Please log in to use TARA." }, { status: 401 });
+    }
+    if (!isProActive(claims)) {
+      return NextResponse.json({ error: "TARA is available on the Pro plan." }, { status: 403 });
+    }
   }
 
   const TARA_SYSTEM_PROMPT = `You are TARA — Task Automation & Resource Assistant, the AI assistant for Bills by Gummadi Groups (https://bills.gummadii.com).
@@ -356,10 +372,12 @@ RULES:
 
     return NextResponse.json({ reply });
   } catch (error: unknown) {
+    // The real error goes to the server log only; customers never see internal details.
     console.error("Sarvam AI error:", error);
-    const msg =
-      error instanceof Error ? error.message : "Internal server error";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    return NextResponse.json(
+      { error: "The assistant is not available right now. Please try again in a moment." },
+      { status: 500 },
+    );
   }
 }
 

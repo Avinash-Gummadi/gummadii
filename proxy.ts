@@ -1,5 +1,16 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { ADMIN_COOKIE, isAdminToken, LOGIN_TOKEN_HEADER, renewAdminCookieIfStale } from '@/lib/auth-util';
+
+/**
+ * Renews the admin cookie (older than 24 hours → fresh token, no database call), except on
+ * requests that set the admin cookie themselves: the login API, and server actions (logout
+ * deletes the cookie; a renewal on the same response would bring it back).
+ */
+function renewAdminSession(request: NextRequest, response: NextResponse, path: string) {
+    if (path === '/api/admin/login' || request.headers.has('next-action')) return;
+    renewAdminCookieIfStale(request.cookies.get(ADMIN_COOKIE)?.value, response);
+}
 
 export function proxy(request: NextRequest) {
     const path = request.nextUrl.pathname;
@@ -24,7 +35,8 @@ export function proxy(request: NextRequest) {
                     headers: {
                         "Access-Control-Allow-Origin": origin,
                         "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-                        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+                        // If-Match / If-None-Match: Pro backup uploads (app/api/pro-data).
+                        "Access-Control-Allow-Headers": "Content-Type, Authorization, If-Match, If-None-Match",
                         "Access-Control-Allow-Credentials": "true",
                         "Access-Control-Max-Age": "86400", // 24 hours
                     },
@@ -39,8 +51,16 @@ export function proxy(request: NextRequest) {
         if (isAllowed) {
             response.headers.set("Access-Control-Allow-Origin", origin);
             response.headers.set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
-            response.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+            response.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-Match, If-None-Match");
             response.headers.set("Access-Control-Allow-Credentials", "true");
+            // Lets Bills read a renewed login token (lib/auth-util.ts, withLoginTokenRenewal) and
+            // the version of a Pro backup file (app/api/pro-data).
+            response.headers.set("Access-Control-Expose-Headers", `${LOGIN_TOKEN_HEADER}, ETag`);
+        }
+
+        // Admin APIs check the admin cookie themselves; here it is only renewed when old.
+        if (path.startsWith('/api/admin/')) {
+            renewAdminSession(request, response, path);
         }
 
         return response;
@@ -48,17 +68,27 @@ export function proxy(request: NextRequest) {
 
     // 2. Protect /admin routes
     if (path.startsWith('/admin')) {
-        // allow /admin/login
+        // The login page is open to everyone; an admin who is already logged in goes straight to
+        // /admin (cookie check only, no database call).
         if (path === '/admin/login') {
+            if (isAdminToken(request.cookies.get(ADMIN_COOKIE)?.value)) {
+                const response = NextResponse.redirect(new URL('/admin', request.url));
+                renewAdminSession(request, response, path);
+                return response;
+            }
             return NextResponse.next();
         }
 
-        const adminSession = request.cookies.get('admin_session');
-
-        // Check if session exists and is valid (simple check for now)
-        if (!adminSession || adminSession.value !== 'true') {
+        // /api/admin/login sets the signed `admin_token` cookie; only a genuine ADMIN token passes.
+        // An admin token older than 24 hours still passes and is replaced with a fresh one.
+        // (Proxy always runs on the Node.js runtime in Next 16, so jsonwebtoken works here.)
+        if (!isAdminToken(request.cookies.get(ADMIN_COOKIE)?.value)) {
             return NextResponse.redirect(new URL('/admin/login', request.url));
         }
+
+        const response = NextResponse.next();
+        renewAdminSession(request, response, path);
+        return response;
     }
 
     return NextResponse.next();
