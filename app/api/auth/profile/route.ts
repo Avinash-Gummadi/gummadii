@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
-import { getAuthUser } from '@/lib/auth-util';
+import { getAuthUser, withLoginTokenRenewal } from '@/lib/auth-util';
 
 /**
  * PATCH /api/auth/profile
  * Updates the user's profile information.
  */
-export async function PATCH(req: NextRequest) {
+async function handlePATCH(req: NextRequest) {
     try {
         const { user } = getAuthUser(req);
         if (!user) {
@@ -69,3 +69,6 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
     }
 }
+
+// One login-token rule for every API: a token older than 24 hours is renewed on the answer.
+export const PATCH = withLoginTokenRenewal(handlePATCH);

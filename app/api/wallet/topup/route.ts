@@ -1,47 +1,63 @@
 import { NextRequest, NextResponse } from 'next/server';
-import Razorpay from 'razorpay';
-import { query } from '@/lib/db';
-import { getAuthUser } from '@/lib/auth-util';
+import { getUserClaims, withLoginTokenRenewal } from '@/lib/auth-util';
+import { WALLET_TOPUP_MAX_RUPEES, WALLET_TOPUP_MIN_RUPEES } from '@/lib/plans';
+import { getRazorpay, insertPayment, razorpayKeyId } from '@/lib/payments';
 
-export async function POST(req: NextRequest) {
+/**
+ * POST /api/wallet/topup   { amount: <whole rupees> }
+ * Creates a Razorpay order for a wallet top-up, recorded in Azure (dbo.payments).
+ * When it is paid (POST /api/wallet/verify or the webhook), the account moves to Azure and stays
+ * on its current plan.
+ */
+export const POST = withLoginTokenRenewal(createTopupOrder);
+
+async function createTopupOrder(req: NextRequest) {
+    const { claims } = getUserClaims(req);
+    if (!claims) {
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    let amount: unknown;
     try {
-        const { user } = getAuthUser(req);
-        if (!user) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        ({ amount } = await req.json());
+    } catch {
+        return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
+    }
+    if (
+        typeof amount !== 'number' ||
+        !Number.isInteger(amount) ||
+        amount < WALLET_TOPUP_MIN_RUPEES ||
+        amount > WALLET_TOPUP_MAX_RUPEES
+    ) {
+        return NextResponse.json(
+            { error: `Enter a whole amount from ₹${WALLET_TOPUP_MIN_RUPEES} to ₹${WALLET_TOPUP_MAX_RUPEES.toLocaleString('en-IN')}` },
+            { status: 400 },
+        );
+    }
 
-        const { amount } = await req.json(); // Expected amount in INR (e.g., 500)
+    const accountId = claims.userId.toLowerCase();
+    const amountPaise = amount * 100;
 
-        if (!amount || typeof amount !== 'number' || amount <= 0) {
-            return NextResponse.json({ error: 'Invalid top-up amount' }, { status: 400 });
-        }
-
-        const razorpay = new Razorpay({
-            key_id: process.env.RAZORPAY_KEY_ID!,
-            key_secret: process.env.RAZORPAY_KEY_SECRET!,
+    try {
+        const order = await getRazorpay().orders.create({
+            amount: amountPaise,
+            currency: 'INR',
+            receipt: `wallet_${Date.now().toString(36)}`,
+            notes: { accountId, purpose: 'wallet_topup' },
         });
 
-        // Amount in paise
-        const options = {
-            amount: amount * 100,
-            currency: 'INR',
-            receipt: `rcpt_wallet_${Date.now().toString(36)}`,
-        };
+        await insertPayment({
+            accountId,
+            purpose: 'wallet_topup',
+            pricePaise: amountPaise,
+            walletUsedPaise: 0,
+            amountPaise,
+            razorpayOrderId: order.id,
+        });
 
-        const order = await razorpay.orders.create(options);
-
-        // Store order as a pending wallet_topup
-        await query(
-            'INSERT INTO payment_orders (razorpay_order_id, user_id, plan_id, amount, status) VALUES ($1, $2, $3, $4, $5)',
-            [order.id, user.userId, 'wallet_topup', amount, 'created']
-        );
-
-        return NextResponse.json({ orderId: order.id, amount: options.amount });
-    } catch (error: any) {
-        console.error('Wallet Top-Up Order Creation Error:', error);
-        return NextResponse.json(
-            { error: error.message || 'Failed to create top-up order' },
-            { status: 500 }
-        );
+        return NextResponse.json({ orderId: order.id, amount: amountPaise, currency: 'INR', keyId: razorpayKeyId() });
+    } catch (error) {
+        console.error('[wallet/topup] error:', error);
+        return NextResponse.json({ error: 'Failed to create top-up order' }, { status: 500 });
     }
 }

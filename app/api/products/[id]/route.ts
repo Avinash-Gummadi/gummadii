@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
-import { getAuthUser } from '@/lib/auth-util';
+import { getAuthUser, withLoginTokenRenewal } from '@/lib/auth-util';
 
 /**
  * DELETE /api/products/[id]
  */
-export async function DELETE(
+async function handleDELETE(
     req: NextRequest,
     { params }: { params: Promise<{ id: string }> }
 ) {
@@ -31,3 +31,6 @@ export async function DELETE(
         return NextResponse.json({ error: 'Failed to delete product' }, { status: 500 });
     }
 }
+
+// One login-token rule for every API: a token older than 24 hours is renewed on the answer.
+export const DELETE = withLoginTokenRenewal(handleDELETE);

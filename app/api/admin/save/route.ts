@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { saveJson } from '@/lib/json-loader';
+import { ADMIN_COOKIE, isAdminToken } from '@/lib/auth-util';
 
 export async function POST(request: Request) {
     try {
-        // Check Auth
+        // Check Auth (proxy.ts doesn't guard /api/admin/*, so check here)
         const cookieStore = await cookies();
-        const adminSession = cookieStore.get('admin_session');
-        if (!adminSession || adminSession.value !== 'true') {
+        if (!isAdminToken(cookieStore.get(ADMIN_COOKIE)?.value)) {
             return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
         }
 

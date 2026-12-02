@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Outfit } from "next/font/google";
 import "./globals.css";
 import Header from "@/components/Header";
+import HideOnAdmin from "@/components/HideOnAdmin";
 import Footer from "@/components/Footer";
 import Chatbot from "@/components/Chatbot";
 import { getSEO } from "@/lib/json-loader";
@@ -47,7 +48,10 @@ export default function RootLayout({
       <body
         className={`${outfit.variable} antialiased min-h-screen flex flex-col font-sans`}
       >
-        <Header />
+        {/* The public site header is fixed to the top; admin pages have their own header. */}
+        <HideOnAdmin>
+          <Header />
+        </HideOnAdmin>
         <main className="flex-grow">
           {children}
         </main>
