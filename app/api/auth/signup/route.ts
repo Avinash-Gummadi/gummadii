@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import { query } from '@/lib/db';
 import { userTokenResponse } from '@/lib/auth-util';
 import { newReferralCode } from '@/lib/referral-code';
+import { normalizeMobile } from '@/lib/mobile';
 
 /**
  * POST /api/auth/signup   { email?, phone?, password, companyName?, ref? }
@@ -46,8 +47,8 @@ export async function POST(req: NextRequest) {
     if (email && (email.length > 254 || !isEmail(email))) {
         return NextResponse.json({ error: 'Enter a valid email address' }, { status: 400 });
     }
-    if (phone && phone.length > 15) {
-        return NextResponse.json({ error: 'Enter a valid mobile number' }, { status: 400 });
+    if (phone && !normalizeMobile(phone)) {
+        return NextResponse.json({ error: 'Enter a 10-digit mobile number' }, { status: 400 });
     }
 
     try {
@@ -107,7 +108,7 @@ export async function POST(req: NextRequest) {
                     createdAt,
                 },
             },
-            { userId, home: 'supabase', proPlan: null, proFrom: null, proUntil: null },
+            { userId, home: 'supabase', proPlan: null, proFrom: null, proUntil: null, email: email || null },
         );
     } catch (error) {
         console.error('[auth/signup] error:', error);

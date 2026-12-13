@@ -1,14 +1,15 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { ADMIN_COOKIE, isAdminToken, LOGIN_TOKEN_HEADER, renewAdminCookieIfStale } from '@/lib/auth-util';
+import { isDevLanOrigin } from '@/lib/admin-origins';
 
 /**
  * Renews the admin cookie (older than 24 hours → fresh token, no database call), except on
- * requests that set the admin cookie themselves: the login API, and server actions (logout
- * deletes the cookie; a renewal on the same response would bring it back).
+ * requests that set the admin cookie themselves: the login and logout APIs, and server actions
+ * (logout deletes the cookie; a renewal on the same response would bring it back).
  */
 function renewAdminSession(request: NextRequest, response: NextResponse, path: string) {
-    if (path === '/api/admin/login' || request.headers.has('next-action')) return;
+    if (path === '/api/admin/login' || path === '/api/admin/logout' || request.headers.has('next-action')) return;
     renewAdminCookieIfStale(request.cookies.get(ADMIN_COOKIE)?.value, response);
 }
 
@@ -25,7 +26,8 @@ export function proxy(request: NextRequest) {
         const isGummadiiSubdomain = origin.endsWith(".gummadii.com") || origin === "https://gummadii.com";
         const isLocalhost = origin.startsWith("http://localhost:") || origin.startsWith("http://127.0.0.1:");
 
-        const isAllowed = isGummadiiSubdomain || isLocalhost;
+        // 3. Development only: Bills opened from a phone on the same Wi-Fi (lib/admin-origins.ts).
+        const isAllowed = isGummadiiSubdomain || isLocalhost || isDevLanOrigin(origin);
 
         // Handle preflight OPTIONS requests
         if (request.method === "OPTIONS") {

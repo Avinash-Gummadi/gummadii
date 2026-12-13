@@ -14,7 +14,20 @@ const APP_ADMIN_ORIGINS: readonly string[] = [
 
 /** True if `origin` is an app allowed to use the common admin login. */
 export function isAppAdminOrigin(origin: string | null | undefined): boolean {
-    return !!origin && APP_ADMIN_ORIGINS.includes(origin);
+    // Development only: Bills (port 3002) opened from a phone on the same Wi-Fi.
+    return !!origin && (APP_ADMIN_ORIGINS.includes(origin) || (isDevLanOrigin(origin) && origin.endsWith(':3002')));
+}
+
+/**
+ * Development only (always false in a production build): a page on your own Wi-Fi, by a private
+ * network address (10.x, 172.16–31.x, 192.168.x) over http, such as Bills opened on a phone at
+ * http://192.168.1.5:3002 (owner, 2026-12-13). The phone can't reach "localhost" on the laptop.
+ */
+export function isDevLanOrigin(origin: string): boolean {
+    return (
+        process.env.NODE_ENV === 'development' &&
+        /^http:\/\/(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d{1,5})?$/.test(origin)
+    );
 }
 
 /**

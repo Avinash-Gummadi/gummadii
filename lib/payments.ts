@@ -258,7 +258,7 @@ export type FulfilResult = {
     /** False when the payment was already fulfilled earlier (verify + webhook, or a replay). */
     processed: boolean;
     /** Login token claims after the payment; null if the payment isn't paid/known. */
-    claims: Omit<UserClaims, 'v'> | null;
+    claims: Omit<UserClaims, 'v' | 'email'> | null;
     purpose: PaymentPurpose | null;
     walletBalancePaise: number | null;
     /** The Supabase "moved" mark failed: a retry (webhook) should finish it. */

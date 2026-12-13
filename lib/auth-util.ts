@@ -153,6 +153,17 @@ export function setAdminCookie(response: NextResponse, admin: { id: number; emai
     setAdminTokenCookie(response, { userId: `admin:${admin.id}`, email: admin.email, name: admin.name, role: 'ADMIN' });
 }
 
+/** Admin logout from an app's admin page: removes the cookie (same attributes it was set with). */
+export function clearAdminCookie(response: NextResponse) {
+    response.cookies.set(ADMIN_COOKIE, '', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'strict',
+        path: '/',
+        maxAge: 0,
+    });
+}
+
 /**
  * If the request carries a genuine admin token older than 24 hours, sets a fresh one on the
  * response (same details). Called by proxy.ts. No database call.
@@ -188,6 +199,12 @@ export interface UserClaims {
     proFrom: number | null;
     /** When Pro ends, in Unix seconds (UTC); null if never Pro. */
     proUntil: number | null;
+    /**
+     * The account's login email (2026-12-13): CC on mails a user sends to their customers, and the
+     * address for their own mails, without a database call. Null for mobile-only accounts and for
+     * tokens issued before it existed (filled at the next login or payment).
+     */
+    email: string | null;
 }
 
 /**
@@ -218,7 +235,8 @@ function toClaims(payload: unknown): UserClaims | null {
     const proPlan = p.proPlan === 'monthly' || p.proPlan === 'yearly' ? p.proPlan : null;
     const proFrom = typeof p.proFrom === 'number' && Number.isFinite(p.proFrom) ? p.proFrom : null;
     const proUntil = typeof p.proUntil === 'number' && Number.isFinite(p.proUntil) ? p.proUntil : null;
-    return { v: 2, userId: p.userId, home: p.home, proPlan, proFrom, proUntil };
+    const email = typeof p.email === 'string' && p.email ? p.email : null;
+    return { v: 2, userId: p.userId, home: p.home, proPlan, proFrom, proUntil, email };
 }
 
 /**

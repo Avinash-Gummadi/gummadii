@@ -162,6 +162,7 @@ export async function POST(req: NextRequest) {
                     proPlan: azureUser.pro_plan,
                     proFrom: toUnixSeconds(azureUser.pro_from),
                     proUntil: toUnixSeconds(azureUser.pro_until),
+                    email: azureUser.email || null,
                 },
             );
         }
@@ -208,6 +209,7 @@ export async function POST(req: NextRequest) {
                 proPlan: legacyPro?.proPlan ?? null,
                 proFrom: null,
                 proUntil: legacyPro?.proUntil ?? null,
+                email: row.email || null,
             },
         );
     } catch (error) {

@@ -43,7 +43,7 @@ export async function handleCheckoutVerify(req: NextRequest): Promise<NextRespon
             return NextResponse.json({ error: 'Payment could not be applied. Contact support.' }, { status: 500 });
         }
 
-        const active = isProActive({ v: 2, ...result.claims });
+        const active = isProActive({ v: 2, ...result.claims, email: claims.email });
         return userTokenResponse(
             {
                 success: true,
@@ -51,7 +51,7 @@ export async function handleCheckoutVerify(req: NextRequest): Promise<NextRespon
                 expiresAt: active ? new Date(result.claims.proUntil! * 1000).toISOString() : null,
                 walletBalance: (result.walletBalancePaise ?? 0) / 100,
             },
-            result.claims,
+            { ...result.claims, email: claims.email },
         );
     } catch (error) {
         console.error('[payments] verify error:', error);

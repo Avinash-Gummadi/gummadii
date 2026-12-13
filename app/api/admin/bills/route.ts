@@ -6,8 +6,8 @@ import { isAdminCallAllowed } from '@/lib/admin-origins';
 /**
  * GET /api/admin/bills — data for the Bills admin page (Bills /admin), read from Supabase:
  * every account with its Bills data (invoices, clients, products, business profile) and storage
- * used. Same queries as the old Bills admin route, now behind the common Gummadii admin login.
- * Payments, wallet and Pro changes are not Bills things: they belong to gummadii admin.
+ * used, whether it moved to Azure, and its old-system plan. Never touches Azure. Behind the common
+ * Gummadii admin login. Azure Pro plans come from /api/admin/pro-plans.
  * The Bills admin page shows the copy saved in the admin's browser and calls this only on Reload.
  */
 
@@ -27,7 +27,10 @@ type Row = {
     email: string | null;
     phone: string | null;
     created_at: string | number | null;
+    moved_to_azure_at: string | number | null;
     subscription_type: string | null;
+    subscription_starts: string | null;
+    subscription_expires: string | null;
     invoice_count: string | number;
     client_count: string | number;
     product_count: string | number;
@@ -45,8 +48,11 @@ export async function GET(req: NextRequest) {
 
     try {
         // pg_column_size estimates the stored size of each user's records. password_hash is never selected.
-        // subscription_type comes from the legacy Supabase `subscriptions` table (read-only here);
-        // Pro bought with the new payment code lives in Azure and is not shown yet.
+        // subscription_* come from the legacy Supabase `subscriptions` table (read-only here,
+        // TEMP(legacy-pro)); starts_at / expires_at are stored in UTC without a time zone, so they
+        // are sent as ISO text with "Z" (pg would otherwise read them in the server's local time).
+        // moved_to_azure_at (ms) tells the page the account now lives in Azure; its Pro plan there
+        // comes from /api/admin/pro-plans ("Reload plans from Azure"), never from this route.
         const result = await query(`
             SELECT
                 u.id AS account_id,
@@ -57,7 +63,10 @@ export async function GET(req: NextRequest) {
                 u.email,
                 u.phone,
                 u.created_at,
+                u.moved_to_azure_at,
                 s.plan_id AS subscription_type,
+                to_char(s.starts_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS subscription_starts,
+                to_char(s.expires_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS subscription_expires,
                 COALESCE(i.invoice_count, 0) AS invoice_count,
                 COALESCE(c.client_count, 0) AS client_count,
                 COALESCE(p.product_count, 0) AS product_count,
@@ -97,7 +106,10 @@ export async function GET(req: NextRequest) {
             email: row.email,
             phone: row.phone,
             createdAt: Number(row.created_at),
+            movedToAzureAt: row.moved_to_azure_at != null ? Number(row.moved_to_azure_at) : null,
             subscriptionType: row.subscription_type || 'free',
+            subscriptionStartsAt: row.subscription_starts,
+            subscriptionExpiresAt: row.subscription_expires,
             invoiceCount: Number(row.invoice_count),
             clientCount: Number(row.client_count),
             productCount: Number(row.product_count),

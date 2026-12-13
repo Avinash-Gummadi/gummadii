@@ -65,7 +65,7 @@ async function createOrder(req: NextRequest) {
                     expiresAt: new Date(result.claims.proUntil! * 1000).toISOString(),
                     walletBalance: (result.walletBalancePaise ?? 0) / 100,
                 },
-                result.claims,
+                { ...result.claims, email: claims.email },
             );
         }
 
