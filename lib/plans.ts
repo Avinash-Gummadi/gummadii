@@ -4,8 +4,10 @@
  */
 
 export const PRO_PLANS = {
-    monthly: { pricePaise: 19_900, days: 30, label: 'Monthly Plan', referralRewardPaise: 2_500 },
-    yearly: { pricePaise: 199_900, days: 365, label: 'Yearly Plan', referralRewardPaise: 5_000 },
+    // Owner, 2026-12-12: priced like Zoho Billing Premium; Bills shows the same amounts
+    // (professional_invoices/src/app/pricing/use-plan-checkout.ts PRO_PRICE_PAISE).
+    monthly: { pricePaise: 349_900, days: 30, label: 'Monthly Plan', referralRewardPaise: 20_000 },
+    yearly: { pricePaise: 3_598_800, days: 365, label: 'Yearly Plan', referralRewardPaise: 100_000 },
 } as const;
 
 export type ProPlanId = keyof typeof PRO_PLANS;
@@ -14,9 +16,9 @@ export function isProPlanId(value: unknown): value is ProPlanId {
     return value === 'monthly' || value === 'yearly';
 }
 
-/** Wallet top-up limits, in whole rupees. */
+/** Wallet top-up limits, in whole rupees. Max ₹50,000 so a yearly plan (₹35,988) fits (user, 2026-12-12). */
 export const WALLET_TOPUP_MIN_RUPEES = 1;
-export const WALLET_TOPUP_MAX_RUPEES = 10_000;
+export const WALLET_TOPUP_MAX_RUPEES = 50_000;
 
 /** Razorpay can't charge less than ₹1. */
 export const RAZORPAY_MIN_PAISE = 100;

@@ -39,3 +39,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# private local files: never commit (verify-auth.ts holds test passwords)
+/Create SQL Database - Microsoft Azure.pdf
+/cleanup-and-optimizations.txt
+/scripts/verify-auth.ts
