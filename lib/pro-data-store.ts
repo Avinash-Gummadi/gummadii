@@ -24,6 +24,7 @@ import { getProDataContainer, storageErrorCode, storageStatus } from '@/lib/azur
  *   accounts/<account id>/records.json.gz   bills, clients, products, client prices
  * The device compresses (gzip) before upload; this server stores the bytes as they are.
  * Each file is overwritten in place: no old copies (blob versioning and soft delete are off).
+ * A file is deleted only when the device's data of that kind is empty (deleteProData).
  */
 
 export const PRO_DATA_KINDS = ['company', 'records'] as const;
@@ -110,6 +111,29 @@ export async function writeProData(
         // 412: changed since the device's version; 409: exists although the device saw none;
         // 404: gone since the device's version.
         if (status === 412 || status === 409 || status === 404) return { ok: false, reason: 'changed' };
+        throw error;
+    }
+}
+
+/**
+ * Deletes the file, only if it is still the version the device last saw (owner, 2026-12-17: when
+ * the user deletes everything of a kind, the file goes too). Otherwise → { ok: false }: another
+ * device saved or deleted in between; the device downloads, merges and decides again. Deletes are free.
+ */
+export async function deleteProData(
+    accountId: string,
+    kind: ProDataKind,
+    expectedEtag: string,
+): Promise<{ ok: true } | { ok: false; reason: 'changed' }> {
+    const blob = getProDataContainer().getBlobClient(blobName(accountId, kind));
+    try {
+        await blob.delete({ conditions: { ifMatch: expectedEtag } });
+        return { ok: true };
+    } catch (error) {
+        const setupError = missingContainerError(error);
+        if (setupError) throw setupError;
+        const status = storageStatus(error);
+        if (status === 412 || status === 404) return { ok: false, reason: 'changed' };
         throw error;
     }
 }

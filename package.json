@@ -21,7 +21,7 @@
     "razorpay": "^2.9.6",
     "react": "19.2.3",
     "react-dom": "19.2.3",
-    "sarvamai": "^1.1.4"
+    "sarvamai": "^1.1.23"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

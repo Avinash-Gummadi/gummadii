@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserClaims, isProActive, withLoginTokenRenewal, type UserClaims } from '@/lib/auth-util';
-import { isProDataKind, PRO_DATA_MAX_BYTES, readProData, writeProData, type ProDataKind } from '@/lib/pro-data-store';
+import { deleteProData, isProDataKind, PRO_DATA_MAX_BYTES, readProData, writeProData, type ProDataKind } from '@/lib/pro-data-store';
 
 /**
  * Pro backup and sync for Bills (active Pro accounts in Azure only). Storage is decided by
@@ -15,6 +15,10 @@ import { isProDataKind, PRO_DATA_MAX_BYTES, readProData, writeProData, type ProD
  *     If-None-Match: *                       → saved only if nothing is saved yet.
  *   200 { etag } (also header ETag). 412 { error: 'changed' }: another device saved in between;
  *   download, merge, then try again with the new ETag.
+ *
+ * DELETE /api/pro-data/<kind>  If-Match: <ETag the device last saw>. Sent only when the device's
+ *   data of that kind is empty. 200 { ok: true }. 412 { error: 'changed' }: saved or deleted by
+ *   another device in between.
  *
  * 403 { error: 'not_pro' | 'pro_ended' | 'not_moved' }. Pro accounts still in Supabase (legacy
  * bridge, TEMP(legacy-pro)) keep the old Supabase data routes, strictly no Azure.
@@ -100,5 +104,26 @@ async function handlePUT(req: NextRequest, context: Context) {
     }
 }
 
+async function handleDELETE(req: NextRequest, context: Context) {
+    try {
+        const auth = await authorize(req, context);
+        if (auth instanceof NextResponse) return auth;
+
+        const ifMatch = req.headers.get('if-match');
+        if (!ifMatch || ifMatch === '*' || ifMatch.length > 100) {
+            return NextResponse.json({ error: 'Send If-Match: <etag>' }, { status: 428 });
+        }
+
+        const result = await deleteProData(auth.claims.userId, auth.kind, ifMatch);
+        if (!result.ok) return NextResponse.json({ error: 'changed' }, { status: 412 });
+
+        return NextResponse.json({ ok: true }, { status: 200 });
+    } catch (error) {
+        console.error('[pro-data] DELETE error:', error);
+        return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    }
+}
+
 export const GET = withLoginTokenRenewal(handleGET);
 export const PUT = withLoginTokenRenewal(handlePUT);
+export const DELETE = withLoginTokenRenewal(handleDELETE);
