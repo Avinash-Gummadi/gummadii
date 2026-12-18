@@ -2,9 +2,56 @@ import { NextRequest, NextResponse } from "next/server";
 import { SarvamAIClient } from "sarvamai";
 import { getUserClaims, isProActive, withLoginTokenRenewal } from "@/lib/auth-util";
 
-const client = new SarvamAIClient({
-  apiSubscriptionKey: process.env.SARVAM_API_KEY!,
-});
+type ChatMessage = { role: "user" | "assistant" | "system"; content: string };
+
+/**
+ * TARA and GITA ask Groq's free model first (owner, 2026-12-18): free up to Groq's daily limit.
+ * Null on any failure (no key, limit reached, down, slow, empty answer), so Sarvam answers instead.
+ */
+async function askGroq(messages: ChatMessage[], invoice: boolean): Promise<string | null> {
+  const key = process.env.GROQ_API_KEY;
+  if (!key) return null;
+  try {
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: "openai/gpt-oss-120b",
+        messages,
+        temperature: invoice ? 0.2 : 0.5, // Lower temperature for structured output
+        top_p: 1,
+        reasoning_effort: "low", // its thinking counts against the tokens below; the answers are short
+        max_completion_tokens: invoice ? 4000 : 2000,
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!response.ok) {
+      console.error("Groq error, asking Sarvam:", response.status, (await response.text()).slice(0, 300));
+      return null;
+    }
+    const data = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
+    const content = data.choices?.[0]?.message?.content;
+    return typeof content === "string" && content.trim() ? content : null;
+  } catch (error) {
+    console.error("Groq error, asking Sarvam:", error);
+    return null;
+  }
+}
+
+/** Sarvam 105B (paid; sarvam-m was retired on 2026-12-17). Throws when it can't answer. */
+async function askSarvam(messages: ChatMessage[], invoice: boolean): Promise<string> {
+  if (!process.env.SARVAM_API_KEY) throw new Error("SARVAM_API_KEY not set");
+  // Made per call, so a key added while the server runs is used without a restart.
+  const client = new SarvamAIClient({ apiSubscriptionKey: process.env.SARVAM_API_KEY });
+  const response = await client.chat.completions({
+    model: "sarvam-105b",
+    messages,
+    temperature: invoice ? 0.2 : 0.5,
+    top_p: 1,
+    max_tokens: invoice ? 2000 : 1000,
+  });
+  return response.choices[0]?.message?.content ?? "";
+}
 
 // ── Build production-ready prompt for invoice/order extraction ──
 function buildInvoicePrompt(userData: string, userMessage: string, billType?: string): string {
@@ -34,25 +81,20 @@ Do NOT merely extract text. You must reason using Indian market knowledge and pr
 
 CORE BEHAVIOR:
 
-1. MARKET-AWARE ENRICHMENT
-   * Infer correct units using Indian market conventions.
-   * Do NOT default blindly to "pcs".
-   * Use domain knowledge to decide realistic units (kg, g, ltr, ml, ton, bag, box, set, pair, hr, day, m, ft, dozen, etc).
-   * If price implies a per-kg or per-unit pattern common in India, adjust unit logically.
-   * Ensure quantity and unit make commercial sense together.
+1. QUANTITY AND UNIT EXACTLY AS WRITTEN (CRITICAL)
+   * Keep each quantity and unit exactly as the user wrote them. NEVER convert units: "500g" → quantity 500, unit "gm"; "2kg" → 2, "kg"; "250gm" → 250, "gm"; "4pkt" → 4, "pkt".
+   * Write units as: pcs, kg, gm, ltr, ml, pkt, box, set, m, ft, nos, dozen, bag.
+   * Only when no unit is written, pick the usual one for that item in Indian markets (do not default blindly to "pcs").
 
-2. INTELLIGENT PRICE INTERPRETATION
-   * If user says "100 cabbages each 20", determine whether ₹20 is per piece or per kg based on Indian retail norms.
-   * Prefer realistic wholesale/retail assumptions.
-   * If ambiguity exists, choose the most commercially probable interpretation.
-   * If item exists in saved data, use saved price unless user overrides.
+2. PRICES: ONLY WHAT THE USER TYPED (CRITICAL)
+   * Set "price" only when the user typed a price for that item in this message (e.g. "tomato 2kg 40", "onion 30/kg").
+   * Otherwise set "price" to 0. Do NOT guess prices and do NOT copy prices from saved data or recent invoices: the app fills the customer's saved prices itself.
 
 3. FUZZY MATCHING (CRITICAL)
    * Match item names and client names with ALL saved data — products, clients, AND recent invoices.
-   * If matched, pull saved unit, price, taxRate, HSN, address, gstIn, phone, etc.
+   * For clients: check saved clients AND recent invoices history. Use the saved client's full name, and pull address, GST, phone from the most relevant match.
+   * For items: correct spelling to the saved product name when it clearly matches (e.g. "caspicum" → "Capsicum"), and take its taxRate and HSN. Never take its price or unit.
    * Override only fields explicitly mentioned by user.
-   * For clients: check saved clients AND recent invoices history. Pull address, GST, phone from the most relevant match.
-   * For items: check saved products. Pull price, unit, taxRate from the closest match.
 
 4. CAPITALIZATION & CLEANUP
    * Properly capitalize business names, client names, and item descriptions.
@@ -165,7 +207,7 @@ export const POST = withLoginTokenRenewal(chat);
 
 async function chat(request: NextRequest) {
   // ── Validate API key is configured ──
-  if (!process.env.SARVAM_API_KEY) {
+  if (!process.env.GROQ_API_KEY && !process.env.SARVAM_API_KEY) {
     return NextResponse.json(
       { error: "Server misconfiguration: API key not set" },
       { status: 500 }
@@ -311,7 +353,7 @@ RULES:
 - Always respond in the user's language.`;
 
   // ── Build messages array ──
-  const messages: { role: "user" | "assistant" | "system"; content: string }[] = [];
+  const messages: ChatMessage[] = [];
 
   const isInvoiceMode = source === "bills" && typeof userData === "string" && userData.length > 0;
   const isBillsSource = source === "bills";
@@ -331,18 +373,9 @@ RULES:
     messages.push({ role: "user", content: trimmed });
   }
 
-  // ── Call Sarvam AI ──
+  // ── Ask Groq's free model first, Sarvam if Groq can't answer ──
   try {
-    const requestPayload: any = {
-      model: "sarvam-m", // Required by newer versions of sarvamai SDK on Vercel
-      messages,
-      temperature: isInvoiceMode ? 0.2 : 0.5, // Lower temperature for structured output
-      top_p: 1,
-      max_tokens: isInvoiceMode ? 2000 : 1000,
-    };
-    const response: any = await client.chat.completions(requestPayload);
-
-    const rawReply = response.choices[0]?.message?.content ?? "";
+    const rawReply = (await askGroq(messages, isInvoiceMode)) ?? (await askSarvam(messages, isInvoiceMode));
     // Strip <think>...</think> blocks emitted by reasoning models (e.g. DeepSeek-R1 via Sarvam)
     // These are internal chain-of-thought steps and must never be shown to the user.
     const reply = rawReply.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
@@ -374,7 +407,7 @@ RULES:
     return NextResponse.json({ reply });
   } catch (error: unknown) {
     // The real error goes to the server log only; customers never see internal details.
-    console.error("Sarvam AI error:", error);
+    console.error("Sarvam AI error (Groq had not answered either):", error);
     return NextResponse.json(
       { error: "The assistant is not available right now. Please try again in a moment." },
       { status: 500 },
