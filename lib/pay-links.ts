@@ -48,7 +48,13 @@ export type PayBill = {
     balancePaise: number;
     /** Razorpay payment ids already counted in balancePaise. */
     knownOnline: string[];
+    /** Payments recorded on the bill in Bills (cash etc., and online ones for their receipt no.), shown to the customer. Older links have none. */
+    recorded?: RecordedPayment[];
 };
+
+/** A payment as recorded in Bills. `paymentId` set = an online payment (its amount comes from `online`, not from here). */
+export type RecordedPayment = { receiptNo: string; date: string; mode: string; amountPaise: number; paymentId: string | null };
+const MODES = new Set(['cash', 'upi', 'bank_transfer', 'cheque', 'card', 'other']);
 
 export type OnlinePayment = { paymentId: string; orderId: string; amountPaise: number; method: string; paidAt: number; refundedPaise: number; refundIds: string[] };
 
@@ -151,9 +157,20 @@ export function cleanPayBill(raw: unknown): PayBill | null {
         totals.push({ label, amount });
     }
     if (!Array.isArray(b.knownOnline) || b.knownOnline.length > 200 || !b.knownOnline.every(isPaymentId)) return null;
+    if (b.recorded != null && (!Array.isArray(b.recorded) || b.recorded.length > 200)) return null;
+    const recorded: RecordedPayment[] = [];
+    for (const row of (b.recorded ?? []) as unknown[]) {
+        const r = (row ?? {}) as Record<string, unknown>;
+        const receiptNo = str(r.receiptNo, 30);
+        const amountPaise = paise(r.amountPaise);
+        const paymentId = r.paymentId == null ? null : isPaymentId(r.paymentId) ? r.paymentId : undefined;
+        if (receiptNo === null || amountPaise === null || paymentId === undefined) return null;
+        if (typeof r.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(r.date) || typeof r.mode !== 'string' || !MODES.has(r.mode)) return null;
+        recorded.push({ receiptNo, date: r.date, mode: r.mode, amountPaise, paymentId });
+    }
     return {
         shopName, shopLines: shopLines as string[], title, number, date, dueDate, customerName, items, totals,
-        totalPaise, balancePaise: Math.min(balancePaise, totalPaise), knownOnline: [...new Set(b.knownOnline as string[])],
+        totalPaise, balancePaise: Math.min(balancePaise, totalPaise), knownOnline: [...new Set(b.knownOnline as string[])], recorded,
     };
 }
 
