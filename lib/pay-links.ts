@@ -62,6 +62,8 @@ type PayLinkFile = {
     ownerEmail: string | null;
     /** The customer's email from the bill (receipt mail); never sent to the page. */
     notifyEmail: string | null;
+    /** The customer's 10-digit mobile, filled in on Razorpay Checkout (only in the order answer, after Pay). Older links have none. */
+    notifyPhone?: string | null;
     createdAt: number;
     updatedAt: number;
     bill: PayBill;
@@ -170,7 +172,7 @@ export function balanceNow(file: Pick<PayLinkFile, 'bill' | 'online'>): number {
  * belongs to another account is refused.
  */
 export async function savePayLink(input: {
-    accountId: string; ownerEmail: string | null; code: string | null; invoiceId: string; bill: PayBill; notifyEmail: string | null;
+    accountId: string; ownerEmail: string | null; code: string | null; invoiceId: string; bill: PayBill; notifyEmail: string | null; notifyPhone: string | null;
 }): Promise<{ code: string; url: string; balancePaise: number }> {
     if (!INVOICE_ID.test(input.invoiceId)) throw new PayLinkError('Invalid bill', 400);
     await freshConnection(input.accountId); // throws NotConnectedError (409) when not connected
@@ -185,8 +187,8 @@ export async function savePayLink(input: {
         }
         const now = Date.now();
         const file: PayLinkFile = found
-            ? { ...found.value, bill: input.bill, notifyEmail: input.notifyEmail, ownerEmail: input.ownerEmail, updatedAt: now }
-            : { v: 1, code, accountId, mode: razorpayMode(), invoiceId: input.invoiceId, ownerEmail: input.ownerEmail, notifyEmail: input.notifyEmail, createdAt: now, updatedAt: now, bill: input.bill, online: [] };
+            ? { ...found.value, bill: input.bill, notifyEmail: input.notifyEmail, notifyPhone: input.notifyPhone, ownerEmail: input.ownerEmail, updatedAt: now }
+            : { v: 1, code, accountId, mode: razorpayMode(), invoiceId: input.invoiceId, ownerEmail: input.ownerEmail, notifyEmail: input.notifyEmail, notifyPhone: input.notifyPhone, createdAt: now, updatedAt: now, bill: input.bill, online: [] };
         const result = await writePayLinkFile(code, file, found?.etag ?? null);
         if (result.ok) return { code, url: payUrl(code), balancePaise: balanceNow(file) };
     }
@@ -206,7 +208,9 @@ export async function removePayLink(accountId: string, code: string): Promise<vo
 
 // ─── the customer's page (public, by code) ───────────────────────────────────
 
-export type PublicPayLink = { bill: Omit<PayBill, 'knownOnline' | 'balancePaise'>; balancePaise: number; paidOnlinePaise: number; testMode: boolean };
+/** One payment made on the link, for the customer's receipt (same audience as the bill). */
+export type PublicPayment = Pick<OnlinePayment, 'paymentId' | 'amountPaise' | 'method' | 'paidAt' | 'refundedPaise'>;
+export type PublicPayLink = { bill: Omit<PayBill, 'knownOnline' | 'balancePaise'>; balancePaise: number; paidOnlinePaise: number; testMode: boolean; payments: PublicPayment[] };
 
 export async function publicPayLink(code: string): Promise<PublicPayLink | null> {
     const found = await readPayLinkFile<PayLinkFile>(code);
@@ -214,14 +218,15 @@ export async function publicPayLink(code: string): Promise<PublicPayLink | null>
     const { knownOnline: _known, balancePaise: _balance, ...bill } = found.value.bill;
     void _known; void _balance;
     const paidOnlinePaise = found.value.online.reduce((sum, p) => sum + Math.max(0, p.amountPaise - p.refundedPaise), 0);
-    return { bill, balancePaise: balanceNow(found.value), paidOnlinePaise, testMode: found.value.mode === 'test' };
+    const payments = found.value.online.map(({ paymentId, amountPaise, method, paidAt, refundedPaise }) => ({ paymentId, amountPaise, method, paidAt, refundedPaise }));
+    return { bill, balancePaise: balanceNow(found.value), paidOnlinePaise, testMode: found.value.mode === 'test', payments };
 }
 
 type RzpOrder = { id: string; amount: number; amount_paid?: number; currency: string; status: string; notes?: Record<string, unknown> | unknown[] };
 type RzpPayment = { id: string; order_id: string | null; amount: number; currency: string; status: string; method?: string; email?: string; created_at?: number; amount_refunded?: number };
 
 /** An order for `amountPaise` (₹1 up to the balance due), made with the user's Razorpay token. */
-export async function createPayOrder(code: string, amountPaise: number): Promise<{ orderId: string; key: string; amountPaise: number; name: string; description: string }> {
+export async function createPayOrder(code: string, amountPaise: number): Promise<{ orderId: string; key: string; amountPaise: number; name: string; description: string; contact: string | null }> {
     const found = await readPayLinkFile<PayLinkFile>(code);
     if (!found || found.value.mode !== razorpayMode()) throw new PayLinkError('This pay link is not available', 404);
     const link = found.value;
@@ -244,6 +249,8 @@ export async function createPayOrder(code: string, amountPaise: number): Promise
         amountPaise,
         name: link.bill.shopName,
         description: `${link.bill.title} ${link.bill.number}`.slice(0, 250),
+        // The customer's own mobile on Checkout, not whichever number that phone last paid with (owner, 2026-12-19).
+        contact: link.notifyPhone ?? null,
     };
 }
 
@@ -253,7 +260,7 @@ function orderCode(order: RzpOrder): string | null {
 }
 
 export type Recorded = { status: 'recorded' | 'already' ; amountPaise: number; balancePaise: number; firstTime: boolean; receipt: ReceiptInfo | null };
-export type ReceiptInfo = { to: string; cc: string | null; shopName: string; customerName: string; title: string; number: string; amountPaise: number; balancePaise: number; paymentId: string; accountId: string };
+export type ReceiptInfo = { to: string; cc: string | null; shopName: string; customerName: string; title: string; number: string; amountPaise: number; balancePaise: number; paymentId: string; accountId: string; receiptUrl: string };
 
 /**
  * Checks a payment with Razorpay itself and records it (verify route and webhook). The order must
@@ -319,6 +326,7 @@ async function record(code: string, payment: OnlinePayment, payerEmail: string |
             receipt: to ? {
                 to, cc: link.ownerEmail, shopName: link.bill.shopName, customerName: link.bill.customerName, title: link.bill.title,
                 number: link.bill.number, amountPaise: payment.amountPaise, balancePaise: balanceNow(next), paymentId: payment.paymentId, accountId: link.accountId,
+                receiptUrl: `${payUrl(code)}?receipt=${payment.paymentId}`,
             } : null,
         };
     }

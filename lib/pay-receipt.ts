@@ -2,6 +2,7 @@ import { sendMail } from '@/lib/mail';
 import { countUserMail } from '@/lib/mail-limits';
 import { paymentReceiptMail } from '@/lib/mail-templates';
 import type { ReceiptInfo } from '@/lib/pay-links';
+import { BILLS_ORIGIN } from '@/lib/razorpay-oauth';
 
 const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -32,6 +33,8 @@ export async function sendPaymentReceipt(info: ReceiptInfo): Promise<void> {
                 balance: info.balancePaise > 0 ? rupees(info.balancePaise) : null,
                 paymentId: info.paymentId,
                 date: istDate(Date.now()),
+                receiptUrl: info.receiptUrl,
+                siteUrl: BILLS_ORIGIN,
             }),
         });
     } catch (error) {
