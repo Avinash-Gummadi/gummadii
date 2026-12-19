@@ -3,16 +3,19 @@ import { getUserClaims, isProActive, withLoginTokenRenewal } from '@/lib/auth-ut
 import { MailError, cleanEmailAddress, pdfFromBase64, sendMail, type OutgoingMail } from '@/lib/mail';
 import { billMail, reminderMail, reportMail } from '@/lib/mail-templates';
 import { countUserMail } from '@/lib/mail-limits';
+import { isPayUrl } from '@/lib/pay-links';
 
 /**
  * POST /api/mail/send — mails a Pro user sends from Bills (user, 2026-12-13). Active Pro only;
  * at most 100 a day per user (lib/mail-limits.ts, Supabase; never wakes Azure).
  *
  * Body, one of:
- *   { kind: 'bill', to, shopName, customerName, title, date, total, balance?, dueDate?, message?, pdf, pdfName }
+ *   { kind: 'bill', to, shopName, customerName, title, date, total, balance?, dueDate?, message?, payUrl?, pdf, pdfName }
  *       a bill to the user's customer, PDF attached
- *   { kind: 'reminder', to, shopName, customerName, total, bills: [{ title, date, dueDate, balance }] }
+ *   { kind: 'reminder', to, shopName, customerName, total, bills: [{ title, date, dueDate, balance, payUrl? }] }
  *       one payment reminder per customer
+ * payUrl (2026-12-19): the bill's Razorpay pay link, shown as a "Pay now" button. Only our own
+ * pay links (bills.gummadii.com/pay/<code>) are accepted, so a mail can't carry any other link.
  *   { kind: 'report', reportName, periodLabel, businessName, pdf, pdfName }
  *       a scheduled report, always to the user's own login email
  * Mails to customers go To the customer with the user in CC and Reply-To (the user's login email,
@@ -72,17 +75,21 @@ async function send(req: NextRequest) {
             const balance = b.balance == null ? null : text(b.balance, 40);
             const dueDate = b.dueDate == null ? null : text(b.dueDate, 40);
             const message = b.message == null || b.message === '' ? null : text(b.message, 1000, true);
-            mail = { ...toCustomer, ...billMail({ shopName, customerName, title, date, total, balance, dueDate, message }), attachments: [pdf] };
+            if (b.payUrl != null && !isPayUrl(b.payUrl)) return bad('Invalid pay link');
+            const payUrl = b.payUrl == null ? null : (b.payUrl as string);
+            mail = { ...toCustomer, ...billMail({ shopName, customerName, title, date, total, balance, dueDate, message, payUrl }), attachments: [pdf] };
         } else {
             const total = text(b.total, 40);
             const rows = Array.isArray(b.bills) ? b.bills.slice(0, 51) : [];
             if (!total || rows.length === 0 || rows.length > 50) return bad('Reminder needs 1 to 50 bills');
             const bills = rows.map((r) => {
                 const row = (r ?? {}) as Record<string, unknown>;
-                return { title: text(row.title, 80), date: text(row.date, 40), dueDate: text(row.dueDate, 40), balance: text(row.balance, 40) };
+                const payUrl = row.payUrl == null ? null : isPayUrl(row.payUrl) ? row.payUrl : false;
+                return { title: text(row.title, 80), date: text(row.date, 40), dueDate: text(row.dueDate, 40), balance: text(row.balance, 40), payUrl };
             });
             if (bills.some((r) => !r.title || !r.date || !r.dueDate || !r.balance)) return bad('Reminder bill details are missing');
-            mail = { ...toCustomer, ...reminderMail({ shopName, customerName, total, bills: bills as { title: string; date: string; dueDate: string; balance: string }[] }) };
+            if (bills.some((r) => r.payUrl === false)) return bad('Invalid pay link');
+            mail = { ...toCustomer, ...reminderMail({ shopName, customerName, total, bills: bills as { title: string; date: string; dueDate: string; balance: string; payUrl: string | null }[] }) };
         }
     } else {
         return bad('Unknown mail kind');
