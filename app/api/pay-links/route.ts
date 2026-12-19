@@ -7,7 +7,7 @@ import { noStore, proClaims } from '@/lib/pro-route';
 
 /**
  * A Pro user's pay links (Razorpay connected; lib/pay-links.ts).
- * PUT  { code?, invoiceId, bill, notifyEmail? } → { code, url, balancePaise }: creates the bill's
+ * PUT  { code?, invoiceId, bill, notifyEmail?, notifyPhone? } → { code, url, balancePaise }: creates the bill's
  *      link, or updates the bill the customer sees (same code). 409 { code: 'not_connected' }.
  * DELETE ?code=<code> → { ok }: switches the link off (bill deleted).
  */
@@ -31,10 +31,12 @@ async function handlePUT(req: NextRequest) {
     if (body.code != null && !isPayCode(body.code)) return NextResponse.json({ error: 'Invalid pay link' }, { status: 400 });
     if (typeof body.invoiceId !== 'string') return NextResponse.json({ error: 'Invalid bill' }, { status: 400 });
     const notifyEmail = body.notifyEmail ? cleanEmailAddress(body.notifyEmail) : null;
+    // A 10-digit Indian mobile, else none (it only fills in Razorpay Checkout).
+    const notifyPhone = typeof body.notifyPhone === 'string' && /^[6-9]\d{9}$/.test(body.notifyPhone) ? body.notifyPhone : null;
     try {
         const saved = await savePayLink({
             accountId: claims.userId, ownerEmail: claims.email, code: (body.code as string | undefined) ?? null,
-            invoiceId: body.invoiceId, bill, notifyEmail,
+            invoiceId: body.invoiceId, bill, notifyEmail, notifyPhone,
         });
         return NextResponse.json(saved, { headers: noStore });
     } catch (error) {

@@ -124,6 +124,7 @@ export function adminMail(d: { subject: string; message: string; unsubscribeUrl?
 /** After a customer paid online on a pay link (owner, 2026-12-19): their receipt, the user in CC. */
 export function paymentReceiptMail(d: {
     shopName: string; customerName: string; title: string; number: string; amount: string; balance: string | null; paymentId: string; date: string;
+    receiptUrl: string; siteUrl: string;
 }): MailContent {
     return layout({
         subject: `Payment received: ${d.title} ${d.number}`,
@@ -132,5 +133,8 @@ export function paymentReceiptMail(d: {
         table: [['Details', ''], ['Amount paid', d.amount], ['Paid on', d.date], ['Razorpay payment id', d.paymentId], ...(d.balance ? [['Balance still due', d.balance]] : [['Balance still due', 'Nil']])],
         after: [`Thank you,\n${d.shopName}`],
         footer: shopFooter(d.shopName),
+        // The receipt to see or download, and our site (owner, 2026-12-19).
+        button: { label: 'View receipt', url: d.receiptUrl },
+        link: { label: 'You paid in a few taps. Your customers can pay you the same way. Try Bills free →', url: d.siteUrl },
     });
 }
